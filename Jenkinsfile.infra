@@ -1,0 +1,98 @@
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+  }
+
+  parameters {
+    choice(name: 'TARGET_ENV', choices: ['dev', 'test', 'perf', 'staging', 'production'], description: 'Infrastructure target environment')
+    booleanParam(name: 'RUN_APPLY', defaultValue: false, description: 'Run terraform apply after plan')
+  }
+
+  environment {
+    TF_IN_AUTOMATION = 'true'
+    TF_INPUT = 'false'
+    TF_DIR = 'infra/terraform'
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Secret Scan') {
+      steps {
+        sh '''
+          if command -v gitleaks >/dev/null 2>&1; then
+            gitleaks detect --source . --verbose
+          else
+            echo "gitleaks not found on agent, skipping scan."
+          fi
+        '''
+      }
+    }
+
+    stage('Terraform Format Check') {
+      steps {
+        sh 'terraform -chdir="${TF_DIR}" fmt -check -recursive'
+      }
+    }
+
+    stage('Terraform Init') {
+      steps {
+        sh 'terraform -chdir="${TF_DIR}" init'
+      }
+    }
+
+    stage('Terraform Validate') {
+      steps {
+        sh 'terraform -chdir="${TF_DIR}" validate'
+      }
+    }
+
+    stage('OPA Policy Check') {
+      steps {
+        sh '''
+          if command -v opa >/dev/null 2>&1; then
+            opa eval -f pretty -d policy/approval_required.rego -i policy/examples/approval-input.json "data.cicd.approval.deny"
+            opa eval -f pretty -d policy/secret_scan_required.rego -i policy/examples/secret-scan-input.json "data.cicd.secret_scan.deny"
+          else
+            echo "opa not found on agent, skipping policy evaluation."
+          fi
+        '''
+      }
+    }
+
+    stage('Terraform Plan') {
+      steps {
+        sh '''
+          terraform -chdir="${TF_DIR}" plan \
+            -var-file="environments/${TARGET_ENV}.tfvars" \
+            -out="tfplan-${TARGET_ENV}.bin"
+        '''
+      }
+    }
+
+    stage('Approval for Staging/Production') {
+      when {
+        expression { params.RUN_APPLY && (params.TARGET_ENV == 'staging' || params.TARGET_ENV == 'production') }
+      }
+      steps {
+        input message: "Approve terraform apply to ${params.TARGET_ENV}?", ok: 'Approve'
+      }
+    }
+
+    stage('Terraform Apply') {
+      when {
+        expression { params.RUN_APPLY }
+      }
+      steps {
+        sh 'terraform -chdir="${TF_DIR}" apply -auto-approve "tfplan-${TARGET_ENV}.bin"'
+      }
+    }
+  }
+}

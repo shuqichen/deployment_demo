@@ -1,0 +1,81 @@
+name: Infra Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options:
+          - dev
+          - test
+          - perf
+          - staging
+          - production
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/infra.yml"
+
+jobs:
+  validate-and-plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform fmt
+        run: terraform -chdir=infra/terraform fmt -check -recursive
+
+      - name: Terraform init
+        run: terraform -chdir=infra/terraform init -input=false
+
+      - name: Terraform validate
+        run: terraform -chdir=infra/terraform validate
+
+      - name: Secret Scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+
+      - name: Terraform plan
+        run: |
+          ENV_NAME="${{ github.event.inputs.environment || 'dev' }}"
+          terraform -chdir=infra/terraform plan \
+            -var-file="environments/${ENV_NAME}.tfvars" \
+            -input=false
+
+  apply-nonprod:
+    if: github.event_name == 'workflow_dispatch' && contains('dev,test,perf', github.event.inputs.environment)
+    needs: validate-and-plan
+    runs-on: ubuntu-latest
+    environment: nonprod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform init
+        run: terraform -chdir=infra/terraform init -input=false
+      - name: Terraform apply
+        run: |
+          terraform -chdir=infra/terraform apply \
+            -var-file="environments/${{ github.event.inputs.environment }}.tfvars" \
+            -auto-approve \
+            -input=false
+
+  apply-prod-like:
+    if: github.event_name == 'workflow_dispatch' && contains('staging,production', github.event.inputs.environment)
+    needs: validate-and-plan
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform init
+        run: terraform -chdir=infra/terraform init -input=false
+      - name: Terraform apply
+        run: |
+          terraform -chdir=infra/terraform apply \
+            -var-file="environments/${{ github.event.inputs.environment }}.tfvars" \
+            -auto-approve \
+            -input=false

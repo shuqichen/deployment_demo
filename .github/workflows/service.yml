@@ -1,0 +1,47 @@
+name: Service Pipeline
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "service/**"
+      - ".github/workflows/service.yml"
+  pull_request:
+    paths:
+      - "service/**"
+      - ".github/workflows/service.yml"
+
+jobs:
+  quality-and-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secret Scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+
+      - name: Unit test placeholder
+        run: echo "Run unit tests here"
+
+      - name: E2E test placeholder
+        run: echo "Run e2e tests here"
+
+  build-and-publish:
+    needs: quality-and-security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: echo "docker build -t <registry>/<app>:${GITHUB_SHA} ."
+      - name: Push image
+        run: echo "docker push <registry>/<app>:${GITHUB_SHA}"
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy service placeholder
+        run: echo "Deploy to compute service (ECS/EKS/etc.)"

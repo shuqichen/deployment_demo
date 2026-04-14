@@ -1,0 +1,9 @@
+project_name         = "platform-test"
+environment          = "production"
+aws_region           = "ap-southeast-1"
+vpc_cidr             = "10.50.0.0/16"
+public_subnet_cidrs  = ["10.50.1.0/24", "10.50.2.0/24"]
+private_subnet_cidrs = ["10.50.11.0/24", "10.50.12.0/24"]
+db_username          = "appadmin"
+db_password          = "replace-me"
+container_image      = "public.ecr.aws/docker/library/nginx:latest"

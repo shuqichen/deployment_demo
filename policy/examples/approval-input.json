@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {
+      "name": "apply-nonprod",
+      "environment": "dev",
+      "requires_approval": false
+    },
+    {
+      "name": "apply-prod-like",
+      "environment": "production",
+      "requires_approval": true
+    }
+  ]
+}

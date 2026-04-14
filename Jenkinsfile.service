@@ -1,0 +1,132 @@
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+  }
+
+  parameters {
+    choice(name: 'TARGET_ENV', choices: ['dev', 'test', 'perf', 'staging', 'production'], description: 'Service deployment environment')
+    string(name: 'IMAGE_TAG', defaultValue: '', description: 'Optional image tag override; defaults to commit SHA')
+    booleanParam(name: 'RUN_DEPLOY', defaultValue: true, description: 'Deploy after build and push')
+  }
+
+  environment {
+    REGISTRY_URL = 'your-registry.example.com'
+    IMAGE_TAG_EFFECTIVE = ''
+    FRONTEND_IMAGE = ''
+    BACKEND_IMAGE = ''
+    WORKER_IMAGE = ''
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Resolve Image Metadata') {
+      steps {
+        script {
+          env.IMAGE_TAG_EFFECTIVE = params.IMAGE_TAG?.trim() ? params.IMAGE_TAG.trim() : env.GIT_COMMIT
+          env.FRONTEND_IMAGE = "${env.REGISTRY_URL}/hello-frontend:${env.IMAGE_TAG_EFFECTIVE}"
+          env.BACKEND_IMAGE = "${env.REGISTRY_URL}/hello-backend:${env.IMAGE_TAG_EFFECTIVE}"
+          env.WORKER_IMAGE = "${env.REGISTRY_URL}/hello-worker:${env.IMAGE_TAG_EFFECTIVE}"
+        }
+      }
+    }
+
+    stage('Secret Scan') {
+      steps {
+        sh '''
+          if command -v gitleaks >/dev/null 2>&1; then
+            gitleaks detect --source . --verbose
+          else
+            echo "gitleaks not found on agent, skipping scan."
+          fi
+        '''
+      }
+    }
+
+    stage('Backend Unit Smoke Test') {
+      steps {
+        dir('service/backend') {
+          sh '''
+            npm ci
+            node --check server.js
+          '''
+        }
+      }
+    }
+
+    stage('Compose Integration Smoke Test') {
+      steps {
+        dir('service') {
+          sh '''
+            docker compose up -d --build
+            sleep 10
+            curl -fsS http://localhost:3000/health
+            curl -fsS http://localhost:8080/api/hello
+            docker compose down -v
+          '''
+        }
+      }
+      post {
+        always {
+          dir('service') {
+            sh 'docker compose down -v || true'
+          }
+        }
+      }
+    }
+
+    stage('Build Images') {
+      steps {
+        sh '''
+          docker build -t "${FRONTEND_IMAGE}" service/frontend
+          docker build -t "${BACKEND_IMAGE}" service/backend
+          docker build -t "${WORKER_IMAGE}" service/worker
+        '''
+      }
+    }
+
+    stage('Push Images') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'docker-registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
+          sh '''
+            echo "${REG_PASS}" | docker login "${REGISTRY_URL}" -u "${REG_USER}" --password-stdin
+            docker push "${FRONTEND_IMAGE}"
+            docker push "${BACKEND_IMAGE}"
+            docker push "${WORKER_IMAGE}"
+          '''
+        }
+      }
+    }
+
+    stage('Approval for Staging/Production') {
+      when {
+        expression { params.RUN_DEPLOY && (params.TARGET_ENV == 'staging' || params.TARGET_ENV == 'production') }
+      }
+      steps {
+        input message: "Approve service deploy to ${params.TARGET_ENV}?", ok: 'Approve'
+      }
+    }
+
+    stage('Deploy Service') {
+      when {
+        expression { params.RUN_DEPLOY }
+      }
+      steps {
+        sh '''
+          echo "Deploying images to ${TARGET_ENV}:"
+          echo " - ${FRONTEND_IMAGE}"
+          echo " - ${BACKEND_IMAGE}"
+          echo " - ${WORKER_IMAGE}"
+          echo "Replace this block with kubectl/helm/ecs deployment commands."
+        '''
+      }
+    }
+  }
+}
