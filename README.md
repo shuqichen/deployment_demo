@@ -1,4 +1,5 @@
-# Sr Platform Engineer Test Resources
+deployment demo project
+
 
 This repository contains a complete "documentation and starter implementation" pack for the platform engineer test:
 
